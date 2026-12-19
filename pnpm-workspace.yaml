@@ -1,0 +1,6 @@
+allowBuilds:
+  '@prisma/client': false
+  esbuild: true
+  lightningcss: true
+  sharp: true
+  msgpackr-extract: false
