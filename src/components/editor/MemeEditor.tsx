@@ -1102,6 +1102,15 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
         </Button>
       </header>
 
+      {mobilePanel && (
+        <button
+          type="button"
+          aria-label="Close panel"
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          onClick={() => setMobilePanel(null)}
+        />
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* ---------- LEFT: Templates ---------- */}
         <aside
@@ -1112,10 +1121,15 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
           aria-label="Meme templates"
         >
           <div className="border-b border-[#E5E5E5] p-3 dark:border-zinc-800">
-            <div className="mb-2.5 flex items-baseline justify-between">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-50">Templates</h2>
-              <span className="text-[11px] font-medium text-zinc-400">
-                {sidebarQuery.data?.pages[0]?.total ?? sidebarItems.length} templates
+              <span className="flex items-center gap-1">
+                <span className="text-[11px] font-medium text-zinc-400">
+                  {sidebarQuery.data?.pages[0]?.total ?? sidebarItems.length} templates
+                </span>
+                <Button variant="ghost" size="iconSm" className="rounded-full lg:hidden" aria-label="Close templates panel" onClick={() => setMobilePanel(null)}>
+                  <X aria-hidden />
+                </Button>
               </span>
             </div>
             <div className="relative">
@@ -1245,6 +1259,14 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
         {/* ---------- CENTER: Workspace ---------- */}
         <main className="order-1 flex min-h-0 min-w-0 flex-1 flex-col lg:order-2 lg:overflow-y-auto" aria-label="Canvas workspace">
           <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
+            <span className="flex items-center gap-1.5 lg:hidden">
+              <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setMobilePanel('templates')}>
+                <LayoutGrid aria-hidden /> Templates
+              </Button>
+              <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setMobilePanel('edit')}>
+                <SlidersHorizontal aria-hidden /> Edit
+              </Button>
+            </span>
             <div className="min-w-0">
               <h2 className="max-w-56 truncate text-sm font-bold text-zinc-900 dark:text-zinc-50 sm:max-w-xs">
                 {currentTemplate?.name ?? 'Blank canvas'}
@@ -1382,6 +1404,14 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                 <Icon className="size-4" aria-hidden /> {label}
               </button>
             ))}
+            <button
+              type="button"
+              aria-label="Close edit panel"
+              onClick={() => setMobilePanel(null)}
+              className="flex shrink-0 items-center justify-center border-b-2 border-transparent px-2 text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 lg:hidden"
+            >
+              <X className="size-4" aria-hidden />
+            </button>
           </div>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">

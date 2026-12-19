@@ -1,5 +1,5 @@
 allowBuilds:
-  '@prisma/client': false
+  canvas: false
   esbuild: true
   lightningcss: true
   sharp: true
