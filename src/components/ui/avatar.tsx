@@ -29,7 +29,7 @@ export function Avatar({ src, name, size = 'md', className }: AvatarProps) {
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-fuchsia-500 font-bold text-white ring-1 ring-white/20',
+        'inline-flex items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600 font-bold text-white ring-1 ring-white/20',
         sizes[size],
         className,
       )}

@@ -3,7 +3,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 
 import appCss from '../styles.css?url'
 import { queryClient } from '#/lib/query-client'
-import { APP_NAME, APP_TAGLINE } from '#/lib/config'
+import { APP_NAME, APP_TAGLINE, APP_URL } from '#/lib/config'
 import { AppLayout } from '#/components/layout/AppLayout'
 
 export interface RouterContext {
@@ -22,9 +22,13 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       },
       { property: 'og:type', content: 'website' },
       { property: 'og:site_name', content: APP_NAME },
+      { property: 'og:image', content: `${APP_URL.replace(/\/$/, '')}/logo.png` },
     ],
     links: [
       { rel: 'stylesheet', href: appCss },
+      { rel: 'icon', type: 'image/png', href: '/favicon.png' },
+      { rel: 'apple-touch-icon', href: '/favicon.png' },
+      { rel: 'preload', as: 'image', href: '/logo.png' },
     ],
   }),
   component: RootComponent,

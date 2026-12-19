@@ -1,11 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { createFileRoute, notFound } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { z } from 'zod'
 import { MemeEditor } from '#/components/editor/MemeEditor'
 import { APP_NAME, APP_URL } from '#/lib/config'
 import { getTemplateBySlug, recordTemplateUse } from '#/features/templates'
-import { getProject } from '#/features/projects'
 
 const FONT_LINKS = [
   {
@@ -15,29 +13,17 @@ const FONT_LINKS = [
 ] as const
 
 export const Route = createFileRoute('/create/$slug')({
-  validateSearch: z.object({
-    project: z.string().optional(),
-  }),
-  loaderDeps: ({ search }) => ({ project: search.project }),
-  loader: async ({ params, deps }) => {
+  loader: async ({ params }) => {
     const template = await getTemplateBySlug({ data: { slug: params.slug } })
     if (!template) throw notFound()
-    let project: Awaited<ReturnType<typeof getProject>> = null
-    if (deps.project) {
-      try {
-        project = await getProject({ data: { id: deps.project } })
-      } catch {
-        project = null
-      }
-    }
-    return { template, project }
+    return { template }
   },
   head: ({ loaderData, params }) => {
     const t = loaderData?.template
-    const title = t ? `Make a ${t.name} Meme | ${APP_NAME}` : 'Meme Editor | ' + APP_NAME
+    const title = t ? `Make a ${t.name} Meme | ${APP_NAME}` : `Meme Editor | ${APP_NAME}`
     const description = t
       ? `Customize the ${t.name} meme template in the free editor — add text top and bottom, style it, and download your meme as PNG or JPG.`
-      : 'Create a meme in the free MemeCraft editor.'
+      : `Create a meme in the free ${APP_NAME} editor.`
     const canonical = `${APP_URL.replace(/\/$/, '')}/create/${params.slug}`
     return {
       meta: [
@@ -67,7 +53,6 @@ function TemplateEditor() {
   })
   const template = query.data ?? loaderData.template
 
-  // Count real editor usage (drives Popular/Trending rankings) once per mount.
   useEffect(() => {
     if (recordedRef.current || !template?.slug) return
     recordedRef.current = true
@@ -82,12 +67,5 @@ function TemplateEditor() {
     )
   }
 
-  return (
-    <MemeEditor
-      template={template}
-      projectJson={loaderData.project?.canvasJson ?? null}
-      projectTitle={loaderData.project?.title}
-      projectId={loaderData.project?.id}
-    />
-  )
+  return <MemeEditor template={template} />
 }

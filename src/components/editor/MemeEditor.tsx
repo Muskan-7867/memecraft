@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import {
   ArrowDown,
   ArrowLeft,
@@ -24,7 +24,6 @@ import {
   Minimize2,
   Redo2,
   RotateCcw,
-  Save,
   Search,
   Smile,
   Trash2,
@@ -37,10 +36,7 @@ import {
 import { Button } from '#/components/ui/button'
 import { Input, Textarea } from '#/components/ui/input'
 import { Logo } from '#/components/layout/AppLayout'
-import { Avatar } from '#/components/ui/avatar'
 import { listTemplates, recordTemplateUse } from '#/features/templates'
-import { saveProject } from '#/features/projects'
-import { useCurrentUser } from '#/hooks/use-current-user'
 import { cn } from '#/lib/utils'
 import type { TemplateOut } from '#/lib/server/templates.server'
 import type { Canvas, FabricObject } from 'fabric'
@@ -133,9 +129,6 @@ function fitSize(w: number, h: number): { width: number; height: number } {
 
 interface MemeEditorProps {
   template: TemplateOut | null
-  projectJson?: unknown | null
-  projectTitle?: string
-  projectId?: string
   /** Homepage mode: full-viewport app chrome (no site header above). */
   homeMode?: boolean
 }
@@ -190,11 +183,8 @@ function withAlpha(hex: string, alpha: number): string {
   return `rgba(${parseInt(m[1]!, 16)}, ${parseInt(m[2]!, 16)}, ${parseInt(m[3]!, 16)}, ${alpha})`
 }
 
-export function MemeEditor({ template, projectJson, projectTitle, homeMode = false }: MemeEditorProps) {
+export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
   const navigate = useNavigate()
-  const pathname = useLocation({ select: (l) => l.pathname })
-  const queryClient = useQueryClient()
-  const { data: me } = useCurrentUser()
   const canvasElRef = useRef<HTMLCanvasElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const fabricRef = useRef<FModule | null>(null)
@@ -226,10 +216,9 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
   const [exportFormat, setExportFormat] = useState<'png' | 'jpeg'>('png')
   const [exportScale, setExportScale] = useState(2)
   const [exporting, setExporting] = useState(false)
-  const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [title, setTitle] = useState(projectTitle || (template ? `${template.name} meme` : 'My meme'))
+  const [title, setTitle] = useState(template ? `${template.name} meme` : 'My meme')
   const [templateQuery, setTemplateQuery] = useState('')
   const [copied, setCopied] = useState(false)
   const initKeyRef = useRef<string | null>(null)
@@ -390,32 +379,23 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
       canvas.on('selection:cleared', () => setSelTick((t) => t + 1))
 
       loadingRef.current = true
-      if (projectJson) {
+      if (template?.imageUrl) {
         try {
-          await canvas.loadFromJSON(projectJson as any)
-          lockTemplateBg(canvas)
+          const el = await loadImageEl(template.imageUrl)
+          const img = new fabric.FabricImage(el)
+          img.set({ scaleX: width / (template.width || el.naturalWidth), scaleY: height / (template.height || el.naturalHeight) })
+          attachTemplateBg(canvas, img)
         } catch {
-          setError('Could not load the saved project canvas.')
+          setError('Could not load the template image (it may block hotlinking).')
         }
       } else {
-        if (template?.imageUrl) {
-          try {
-            const el = await loadImageEl(template.imageUrl)
-            const img = new fabric.FabricImage(el)
-            img.set({ scaleX: width / (template.width || el.naturalWidth), scaleY: height / (template.height || el.naturalHeight) })
-            attachTemplateBg(canvas, img)
-          } catch {
-            setError('Could not load the template image (it may block hotlinking).')
-          }
-        } else {
-          canvas.backgroundColor = '#ffffff'
-        }
-        const top = makeText(fabric, canvas, 'TOP TEXT', Math.round(height * 0.04))
-        const bottom = makeText(fabric, canvas, 'BOTTOM TEXT', Math.round(height * 0.88))
-        canvas.add(top, bottom)
+        canvas.backgroundColor = '#ffffff'
       }
+      const top = makeText(fabric, canvas, 'TOP TEXT', Math.round(height * 0.04))
+      const bottom = makeText(fabric, canvas, 'BOTTOM TEXT', Math.round(height * 0.88))
+      canvas.add(top, bottom)
       loadingRef.current = false
-      initKeyRef.current = projectJson ? 'project' : template?.slug ?? 'blank'
+      initKeyRef.current = template?.slug ?? 'blank'
       canvas.setDimensions({ width: '100%', height: '100%' }, { cssOnly: true })
       canvas.requestRenderAll()
       historyRef.current = [JSON.stringify(canvas.toObject(['crossOrigin', 'name', 'layerName']))]
@@ -438,34 +418,14 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
   useEffect(() => {
     const canvas = canvasRef.current
     if (!ready || !canvas || initKeyRef.current !== 'blank') return
-    if (projectJson) {
-      initKeyRef.current = 'project'
-      void (async () => {
-        loadingRef.current = true
-        try {
-          await canvas.loadFromJSON(projectJson as any)
-          lockTemplateBg(canvas)
-          canvas.setDimensions({ width: '100%', height: '100%' }, { cssOnly: true })
-          canvas.requestRenderAll()
-          historyRef.current = [JSON.stringify(canvas.toObject(['crossOrigin', 'name', 'layerName']))]
-          redoRef.current = []
-          bumpHistoryFlags()
-        } catch {
-          setError('Could not load the saved project canvas.')
-        } finally {
-          loadingRef.current = false
-        }
-      })()
-      return
-    }
     if (template) {
       initKeyRef.current = template.slug
       setCurrentTemplate(template)
       void setBackgroundImage(template.imageUrl, template.width, template.height)
-      if (!projectTitle) setTitle(`${template.name} meme`)
+      setTitle(`${template.name} meme`)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, template?.slug, projectJson])
+  }, [ready, template?.slug])
 
   const selected: FObject | null = useMemo(() => {
     void selTick
@@ -531,20 +491,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
       return
     }
     setError(null)
-    let src = URL.createObjectURL(file)
-    // Logged-in users: persist to object storage first so saved projects stay valid.
-    if (me) {
-      try {
-        const fd = new FormData()
-        fd.append('file', file)
-        fd.append('purpose', 'project')
-        const res = await fetch('/api/upload', { method: 'POST', body: fd, credentials: 'include' })
-        const json = await res.json().catch(() => ({}))
-        if (res.ok && json.url) src = json.url
-      } catch {
-        /* fall back to local object URL */
-      }
-    }
+    const src = URL.createObjectURL(file)
     try {
       const el = await loadImageEl(src)
       const img = new fabric.FabricImage(el)
@@ -557,7 +504,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
     } catch {
       setError('Could not load that image into the editor.')
     }
-  }, [me])
+  }, [])
 
   const deleteSelected = useCallback(() => {
     const canvas = canvasRef.current
@@ -717,51 +664,6 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
       setError('Copying to clipboard is not supported in this browser — download instead.')
     }
   }, [exportDataUrl])
-
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      const canvas = canvasRef.current
-      if (!canvas) throw new Error('Editor not ready')
-      const dataUrl = await exportDataUrl('png')
-      const blob = await (await fetch(dataUrl)).blob()
-      // Persist the rendered PNG to object storage first (no binaries in Postgres)
-      const fd = new FormData()
-      fd.append('file', new File([blob], 'meme.png', { type: 'image/png' }))
-      fd.append('purpose', 'project')
-      const up = await fetch('/api/upload', { method: 'POST', body: fd, credentials: 'include' })
-      const upJson = await up.json().catch(() => ({}))
-      if (!up.ok || !upJson.url) throw new Error(upJson.error || 'Image upload failed.')
-      return saveProject({
-        data: {
-          title: title.trim() || 'Untitled meme',
-          templateId: template?.id ?? null,
-          imageUrl: upJson.url,
-          canvasJson: canvas.toObject(['crossOrigin', 'name', 'layerName']) as unknown,
-        },
-      })
-    },
-    onSuccess: () => {
-      setNotice('Project saved to My Memes.')
-      // Saved state becomes the new baseline — no longer "unsaved".
-      const canvas = canvasRef.current
-      if (canvas) {
-        historyRef.current = [JSON.stringify(canvas.toObject(['crossOrigin', 'name', 'layerName']))]
-        redoRef.current = []
-        bumpHistoryFlags()
-      }
-      void queryClient.invalidateQueries({ queryKey: ['projects'] })
-    },
-    onError: (e) => setError(e instanceof Error ? e.message : 'Could not save this project.'),
-  })
-
-  const handleSave = () => {
-    if (!me) {
-      void navigate({ to: '/login', search: { redirect: template ? `/create/${template.slug}` : '/create' } })
-      return
-    }
-    setSaving(true)
-    saveMutation.mutate(undefined, { onSettled: () => setSaving(false) })
-  }
 
   const isTextObj = selected && ['textbox', 'i-text', 'text'].includes(selected.type || '')
   const isImage = selected && selected.type === 'image'
@@ -948,7 +850,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
     setSelTick((t) => t + 1)
   }
 
-  const ORANGE = 'bg-[#FF6B35] text-white hover:bg-[#f55a24]'
+  const PRIMARY = 'bg-[#B57E14] text-white hover:bg-[#96690F]'
 
   return (
     <div
@@ -972,134 +874,84 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
       {/* ---------- Header toolbar ---------- */}
       <header
         className={cn(
-          'sticky z-30 flex h-14 shrink-0 items-center gap-2 border-b border-[#E5E5E5] bg-white px-4 dark:border-zinc-800 dark:bg-zinc-900 sm:px-6',
+          'sticky z-30 grid h-14 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-3 border-b border-[#E5E5E5] bg-white px-4 dark:border-zinc-800 dark:bg-zinc-900 sm:px-6 md:grid-cols-[1fr_minmax(0,28rem)_1fr]',
           homeMode ? 'top-0' : 'top-16',
         )}
       >
-        {homeMode ? (
-          <>
-            <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="MemeCraft home">
+        {/* Left: Brand / Back */}
+        <div className="flex items-center gap-2">
+          {homeMode ? (
+            <Logo />
+          ) : (
+            <>
               <Logo compact />
-              <span className="hidden leading-none md:block">
-                <span className="block text-[15px] font-black tracking-tight text-zinc-900 dark:text-white">
-                  Meme<span className="text-brand-600 dark:text-brand-400">Craft</span>
-                </span>
-                <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-[0.18em] text-zinc-400">Meme Maker</span>
-              </span>
-            </Link>
-            <div className="mx-auto flex min-w-0 flex-1 items-center justify-center gap-3 px-2">
-              <nav aria-label="Primary" className="hidden shrink-0 items-center gap-1 md:flex">
-                {(
-                  [
-                    ['/templates', 'Templates', pathname.startsWith('/templates')],
-                    ['/popular', 'Popular', pathname.startsWith('/popular')],
-                    ['/categories', 'Categories', pathname.startsWith('/categories')],
-                  ] as const
-                ).map(([to, label, active]) => (
-                  <Link
-                    key={to}
-                    to={to}
-                    aria-current={active ? 'page' : undefined}
-                    className={cn(
-                      'rounded-full px-3 py-1.5 text-sm font-semibold transition-colors',
-                      active
-                        ? 'bg-[#FFF0E9] text-[#FF6B35] dark:bg-[#FF6B35]/15'
-                        : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white',
-                    )}
-                  >
-                    {label}
-                  </Link>
-                ))}
-              </nav>
-              <div className="relative min-w-0 flex-1 sm:max-w-md">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400" aria-hidden />
-                <Input
-                  value={templateQuery}
-                  onChange={(e) => setTemplateQuery(e.target.value)}
-                  placeholder="Search templates…"
-                  aria-label="Search templates"
-                  className="h-9 rounded-full border-0 bg-zinc-100 pl-8 pr-8 text-sm dark:bg-zinc-800"
-                />
-                {templateQuery && (
-                  <button
-                    type="button"
-                    aria-label="Clear template search"
-                    onClick={() => setTemplateQuery('')}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 dark:hover:bg-zinc-700"
-                  >
-                    <X className="size-3.5" aria-hidden />
-                  </button>
-                )}
-              </div>
-            </div>
-            <span className="hidden lg:block">
-              <span className="flex items-center gap-0.5">
-                <Button variant="ghost" size="iconSm" aria-label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => void undo()}>
-                  <Undo2 aria-hidden />
-                </Button>
-                <Button variant="ghost" size="iconSm" aria-label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => void redo()}>
-                  <Redo2 aria-hidden />
-                </Button>
-              </span>
-            </span>
-          </>
-        ) : (
-          <>
-            <Logo compact />
-            <Button
-              variant="ghost"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                if (dirty && !window.confirm('You have unsaved changes. Leave the editor anyway?')) return
-                void navigate({ to: '/templates' })
-              }}
-            >
-              <ArrowLeft aria-hidden /> <span className="hidden sm:inline">Templates</span>
-            </Button>
-            <div className="min-w-0 flex-1 px-2 text-center">
-              <p className="truncate text-sm font-bold text-zinc-900 dark:text-zinc-50">
-                {currentTemplate?.name ?? (projectTitle ? 'Saved project' : 'Blank canvas')}
-              </p>
-              {dirty ? (
-                <p className="flex items-center justify-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden /> Unsaved changes
-                </p>
-              ) : (
-                <p className="hidden text-[11px] text-zinc-400 sm:block">All changes saved</p>
-              )}
-            </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => {
+                  if (dirty && !window.confirm('You have unsaved changes. Leave the editor anyway?')) return
+                  void navigate({ to: '/' })
+                }}
+              >
+                <ArrowLeft aria-hidden /> <span className="hidden sm:inline">Templates</span>
+              </Button>
+            </>
+          )}
+        </div>
+
+        {/* Center: Search Bar */}
+        <div className="flex min-w-0 justify-center px-1">
+          <div className="relative w-full max-w-md">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-zinc-400"
+              aria-hidden
+            />
+            <Input
+              value={templateQuery}
+              onChange={(e) => setTemplateQuery(e.target.value)}
+              placeholder="Search templates…"
+              aria-label="Search templates"
+              className="h-9 w-full rounded-full border-0 bg-zinc-100 pl-9 pr-8 text-sm focus-visible:ring-[#B57E14] dark:bg-zinc-800"
+            />
+            {templateQuery && (
+              <button
+                type="button"
+                aria-label="Clear template search"
+                onClick={() => setTemplateQuery('')}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 dark:hover:bg-zinc-700"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Right: History, Account, Download */}
+        <div className="flex items-center justify-end gap-1">
+          <span className="hidden items-center gap-0.5 lg:flex">
             <Button variant="ghost" size="iconSm" aria-label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => void undo()}>
               <Undo2 aria-hidden />
             </Button>
             <Button variant="ghost" size="iconSm" aria-label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => void redo()}>
               <Redo2 aria-hidden />
             </Button>
-          </>
-        )}
-        <Button variant="ghost" size="iconSm" aria-label="Reset editor" onClick={() => void resetEditor()}>
-          <RotateCcw aria-hidden />
-        </Button>
-        {homeMode &&
-          (me ? (
-            <Link
-              to="/settings"
-              aria-label="Your profile settings"
-              className="ml-1 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6B35]"
-            >
-              <Avatar src={me.image} name={me.name} size="sm" />
-            </Link>
-          ) : (
-            <Button variant="ghost" size="sm" className="ml-1 shrink-0" onClick={() => void navigate({ to: '/login' })}>
-              Log in
-            </Button>
-          ))}
-        <span className="mx-1 hidden h-5 w-px bg-zinc-200 dark:bg-zinc-800 sm:block" aria-hidden />
-        <Button size="sm" className={cn('shrink-0 rounded-lg font-bold', ORANGE)} onClick={() => void download()} disabled={!ready || exporting}>
-          {exporting ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
-          <span className="hidden sm:inline">{exporting ? 'Exporting…' : 'Download Meme'}</span>
-          <span className="sm:hidden">Download</span>
-        </Button>
+          </span>
+          <Button variant="ghost" size="iconSm" aria-label="Reset editor" onClick={() => void resetEditor()}>
+            <RotateCcw aria-hidden />
+          </Button>
+          <span className="mx-1 hidden h-5 w-px bg-zinc-200 dark:bg-zinc-800 sm:block" aria-hidden />
+          <Button
+            size="sm"
+            aria-label={exporting ? 'Exporting meme' : 'Download Meme'}
+            className={cn('shrink-0 rounded-lg px-2.5 font-bold sm:px-3', PRIMARY)}
+            onClick={() => void download()}
+            disabled={!ready || exporting}
+          >
+            {exporting ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
+            <span className="hidden sm:inline">{exporting ? 'Exporting…' : 'Download Meme'}</span>
+          </Button>
+        </div>
       </header>
 
       {mobilePanel && (
@@ -1162,7 +1014,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                   className={cn(
                     'shrink-0 rounded-full px-2.5 py-1 text-xs font-bold transition',
                     sideFilter === f.id
-                      ? 'bg-[#FF6B35] text-white'
+                      ? 'bg-[#B57E14] text-white'
                       : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700',
                   )}
                 >
@@ -1205,7 +1057,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
               </div>
             ) : (
               <>
-                <div className="flex gap-2 overflow-x-auto pb-1 lg:grid lg:grid-cols-2 lg:overflow-visible">
+                <div className="grid grid-cols-2 gap-2 pb-2">
                   {sidebarItems.map((t) => {
                     const isSelected = currentTemplate?.id === t.id
                     return (
@@ -1214,7 +1066,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                         type="button"
                         onClick={() => switchTemplate(t)}
                         aria-pressed={isSelected}
-                        className="group w-24 shrink-0 text-left lg:w-auto"
+                        className="group w-full text-left"
                         title={t.name}
                       >
                         <span className="relative block overflow-hidden rounded-lg">
@@ -1224,11 +1076,11 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                             loading="lazy"
                             className={cn(
                               'aspect-square w-full object-cover transition group-hover:scale-105',
-                              isSelected ? 'ring-2 ring-[#FF6B35] ring-offset-1 dark:ring-offset-zinc-900' : 'ring-1 ring-zinc-200 dark:ring-zinc-800',
+                              isSelected ? 'ring-2 ring-[#B57E14] ring-offset-1 dark:ring-offset-zinc-900' : 'ring-1 ring-zinc-200 dark:ring-zinc-800',
                             )}
                           />
                           {isSelected && (
-                            <span className="absolute right-1 top-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#FF6B35] text-white shadow">
+                            <span className="absolute right-1 top-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#B57E14] text-white shadow">
                               <Check className="size-3" aria-hidden />
                             </span>
                           )}
@@ -1236,7 +1088,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                         <span
                           className={cn(
                             'mt-1 block truncate text-[11px] font-semibold',
-                            isSelected ? 'text-[#FF6B35]' : 'text-zinc-600 dark:text-zinc-300',
+                            isSelected ? 'text-[#B57E14]' : 'text-zinc-600 dark:text-zinc-300',
                           )}
                         >
                           {t.name}
@@ -1258,24 +1110,26 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
 
         {/* ---------- CENTER: Workspace ---------- */}
         <main className="order-1 flex min-h-0 min-w-0 flex-1 flex-col lg:order-2 lg:overflow-y-auto" aria-label="Canvas workspace">
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
-            <span className="flex items-center gap-1.5 lg:hidden">
-              <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setMobilePanel('templates')}>
-                <LayoutGrid aria-hidden /> Templates
-              </Button>
-              <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setMobilePanel('edit')}>
-                <SlidersHorizontal aria-hidden /> Edit
-              </Button>
-            </span>
-            <div className="min-w-0">
-              <h2 className="max-w-56 truncate text-sm font-bold text-zinc-900 dark:text-zinc-50 sm:max-w-xs">
-                {currentTemplate?.name ?? 'Blank canvas'}
-              </h2>
-              <p className="text-[11px] font-medium text-zinc-400">
-                {size.width} × {size.height} px{currentTemplate ? ` · ${currentTemplate.source}` : ''}
-              </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+            <div className="flex w-full items-center justify-between gap-2 lg:w-auto">
+              <span className="flex shrink-0 items-center gap-1.5 lg:hidden">
+                <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setMobilePanel('templates')}>
+                  <LayoutGrid aria-hidden /> Templates
+                </Button>
+                <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setMobilePanel('edit')}>
+                  <SlidersHorizontal aria-hidden /> Edit
+                </Button>
+              </span>
+              <div className="min-w-0 text-right lg:text-left">
+                <h2 className="max-w-44 truncate text-sm font-bold text-zinc-900 dark:text-zinc-50 sm:max-w-xs">
+                  {currentTemplate?.name ?? 'Blank canvas'}
+                </h2>
+                <p className="truncate text-[11px] font-medium text-zinc-400">
+                  {size.width} × {size.height} px{currentTemplate ? ` · ${currentTemplate.source}` : ''}
+                </p>
+              </div>
             </div>
-            <div className="ml-auto flex items-center gap-0.5 rounded-lg border border-[#E5E5E5] bg-white p-0.5 dark:border-zinc-800 dark:bg-zinc-900" role="group" aria-label="Canvas view controls">
+            <div className="mx-auto flex items-center gap-0.5 rounded-lg border border-[#E5E5E5] bg-white p-0.5 dark:border-zinc-800 dark:bg-zinc-900 lg:ml-auto lg:mr-0" role="group" aria-label="Canvas view controls">
               <Button variant="ghost" size="iconSm" aria-label="Zoom out" onClick={() => setZoom(zoomPct - 25)}>
                 <ZoomOut aria-hidden />
               </Button>
@@ -1299,7 +1153,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                 size="iconSm"
                 aria-label="Toggle grid"
                 aria-pressed={showGrid}
-                className={cn(showGrid && 'bg-[#FFF1E8] text-[#FF6B35] hover:text-[#FF6B35] dark:bg-[#FF6B35]/15')}
+                className={cn(showGrid && 'bg-[#FBF6E3] text-[#B57E14] hover:text-[#B57E14] dark:bg-[#B57E14]/15')}
                 onClick={() => setShowGrid((g) => !g)}
               >
                 <LayoutGrid aria-hidden />
@@ -1336,36 +1190,29 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
 
           {/* Export / save bar */}
           <div className="shrink-0 border-t border-[#E5E5E5] bg-white px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900 sm:px-4">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Meme title" aria-label="Meme title" className="h-9 w-full rounded-lg sm:w-48" maxLength={120} />
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                Format
-                <select value={exportFormat} onChange={(e) => setExportFormat(e.target.value as 'png' | 'jpeg')} className="h-9 rounded-lg border border-zinc-300 bg-white px-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50" aria-label="Export format">
-                  <option value="png">PNG</option>
-                  <option value="jpeg">JPG</option>
-                </select>
-              </label>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                Resolution
-                <select value={exportScale} onChange={(e) => setExportScale(Number(e.target.value))} className="h-9 rounded-lg border border-zinc-300 bg-white px-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50" aria-label="Export resolution">
-                  <option value={1}>1× standard</option>
-                  <option value={2}>2× high-res</option>
-                  <option value={3}>3× ultra</option>
-                </select>
-              </label>
-              <span className="ml-auto flex items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => void copyToClipboard()} disabled={!ready}>
+              <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-start">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                  Format
+                  <select value={exportFormat} onChange={(e) => setExportFormat(e.target.value as 'png' | 'jpeg')} className="h-9 rounded-lg border border-zinc-300 bg-white px-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50" aria-label="Export format">
+                    <option value="png">PNG</option>
+                    <option value="jpeg">JPG</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                  Resolution
+                  <select value={exportScale} onChange={(e) => setExportScale(Number(e.target.value))} className="h-9 rounded-lg border border-zinc-300 bg-white px-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50" aria-label="Export resolution">
+                    <option value={1}>1× standard</option>
+                    <option value={2}>2× high-res</option>
+                    <option value={3}>3× ultra</option>
+                  </select>
+                </label>
+              </div>
+              <span className="flex w-full sm:ml-auto sm:w-auto sm:items-center">
+                <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => void copyToClipboard()} disabled={!ready}>
                   {copied ? <Check aria-hidden /> : <Copy aria-hidden />} {copied ? 'Copied!' : 'Copy image'}
                 </Button>
-                <Button variant="secondary" size="sm" onClick={handleSave} disabled={!ready || saving}>
-                  {saving ? <Loader2 className="animate-spin" aria-hidden /> : <Save aria-hidden />}
-                  {me ? 'Save project' : 'Save (log in)'}
-                </Button>
-                {me && (
-                  <Link to="/my-memes" className="hidden text-sm font-semibold text-[#FF6B35] hover:underline lg:inline">
-                    My memes
-                  </Link>
-                )}
               </span>
             </div>
             {notice && <p role="status" className="mt-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">{notice}</p>}
@@ -1397,7 +1244,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                 className={cn(
                   'flex flex-1 flex-col items-center gap-1 border-b-2 px-1 py-2.5 text-[11px] font-bold transition sm:flex-row sm:justify-center sm:gap-1.5 sm:text-xs',
                   rightTab === id
-                    ? 'border-[#FF6B35] text-[#FF6B35]'
+                    ? 'border-[#B57E14] text-[#B57E14]'
                     : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white',
                 )}
               >
@@ -1419,7 +1266,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
               <>
                 <div className="space-y-2">
                   <Button
-                    className={cn('w-full rounded-lg font-bold', ORANGE)}
+                    className={cn('w-full rounded-lg font-bold', PRIMARY)}
                     onClick={() => {
                       addText()
                       setRightTab('text')
@@ -1493,7 +1340,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                       <label htmlFor="prop-size" className="mb-1 flex justify-between text-[11px] font-bold uppercase tracking-wide text-zinc-400">
                         <span>Font size</span><span>{Math.round(Number(selected.fontSize ?? 0))}px</span>
                       </label>
-                      <input id="prop-size" type="range" min={8} max={220} value={Number(selected.fontSize ?? 40)} onChange={(e) => patchSelected({ fontSize: Number(e.target.value) })} className="w-full accent-[#FF6B35]" />
+                      <input id="prop-size" type="range" min={8} max={220} value={Number(selected.fontSize ?? 40)} onChange={(e) => patchSelected({ fontSize: Number(e.target.value) })} className="w-full accent-[#B57E14]" />
                     </div>
 
                     <div className="grid grid-cols-3 gap-2">
@@ -1521,7 +1368,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                       <label htmlFor="prop-stroke" className="mb-1 flex justify-between text-[11px] font-bold uppercase tracking-wide text-zinc-400">
                         <span>Outline thickness</span><span>{Number(selected.strokeWidth ?? 0).toFixed(1)}px</span>
                       </label>
-                      <input id="prop-stroke" type="range" min={0} max={24} step={0.5} value={Number(selected.strokeWidth ?? 0)} onChange={(e) => patchSelected({ strokeWidth: Number(e.target.value) })} className="w-full accent-[#FF6B35]" />
+                      <input id="prop-stroke" type="range" min={0} max={24} step={0.5} value={Number(selected.strokeWidth ?? 0)} onChange={(e) => patchSelected({ strokeWidth: Number(e.target.value) })} className="w-full accent-[#B57E14]" />
                     </div>
 
                     <div>
@@ -1535,7 +1382,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                         max={100}
                         value={Math.round(parseColorAlpha(selected.backgroundColor).alpha * 100)}
                         onChange={(e) => patchSelected({ backgroundColor: withAlpha(parseColorAlpha(selected.backgroundColor).hex, Number(e.target.value) / 100) })}
-                        className="w-full accent-[#FF6B35]"
+                        className="w-full accent-[#B57E14]"
                       />
                     </div>
 
@@ -1594,7 +1441,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                             pushHistory()
                           }
                         }}
-                        className={cn('h-7 w-7 rounded-md ring-1 ring-zinc-300 transition hover:scale-110 dark:ring-zinc-700', bgColor === c && 'ring-2 ring-[#FF6B35]')}
+                        className={cn('h-7 w-7 rounded-md ring-1 ring-zinc-300 transition hover:scale-110 dark:ring-zinc-700', bgColor === c && 'ring-2 ring-[#B57E14]')}
                         style={{ backgroundColor: c }}
                       />
                     ))}
@@ -1636,12 +1483,11 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
 
             {rightTab === 'images' && (
               <div className="space-y-3">
-                <Button className={cn('w-full rounded-lg font-bold', ORANGE)} onClick={() => fileRef.current?.click()}>
+                <Button className={cn('w-full rounded-lg font-bold', PRIMARY)} onClick={() => fileRef.current?.click()}>
                   <ImagePlus aria-hidden /> Upload Image
                 </Button>
                 <p className="text-xs leading-relaxed text-zinc-400">
                   JPG, PNG, WebP or GIF up to 15 MB. Uploaded images become movable layers you can resize and rotate.
-                  {!me && ' Tip: log in and uploads are stored permanently with your saved projects.'}
                 </p>
                 {isImage && selected ? (
                   <div className="space-y-3 border-t border-zinc-100 pt-3.5 dark:border-zinc-800">
@@ -1650,7 +1496,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                       <label htmlFor="img-opacity" className="mb-1 flex justify-between text-[11px] font-bold uppercase tracking-wide text-zinc-400">
                         <span>Opacity</span><span>{Math.round(Number(selected.opacity ?? 1) * 100)}%</span>
                       </label>
-                      <input id="img-opacity" type="range" min={10} max={100} value={Math.round(Number(selected.opacity ?? 1) * 100)} onChange={(e) => patchSelected({ opacity: Number(e.target.value) / 100 })} className="w-full accent-[#FF6B35]" />
+                      <input id="img-opacity" type="range" min={10} max={100} value={Math.round(Number(selected.opacity ?? 1) * 100)} onChange={(e) => patchSelected({ opacity: Number(e.target.value) / 100 })} className="w-full accent-[#B57E14]" />
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       <div>
@@ -1683,7 +1529,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                       <label htmlFor="obj-opacity" className="mb-1 flex justify-between text-[11px] font-bold uppercase tracking-wide text-zinc-400">
                         <span>Opacity</span><span>{Math.round(Number(selected.opacity ?? 1) * 100)}%</span>
                       </label>
-                      <input id="obj-opacity" type="range" min={10} max={100} value={Math.round(Number(selected.opacity ?? 1) * 100)} onChange={(e) => patchSelected({ opacity: Number(e.target.value) / 100 })} className="w-full accent-[#FF6B35]" />
+                      <input id="obj-opacity" type="range" min={10} max={100} value={Math.round(Number(selected.opacity ?? 1) * 100)} onChange={(e) => patchSelected({ opacity: Number(e.target.value) / 100 })} className="w-full accent-[#B57E14]" />
                     </div>
                     <div className="flex items-center gap-1">{layerButtons}</div>
                   </div>
@@ -1712,7 +1558,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                       key={s}
                       type="button"
                       onClick={() => addEmoji(s)}
-                      className="flex h-12 items-center justify-center rounded-lg bg-zinc-50 text-2xl transition hover:scale-105 hover:bg-[#FFF1E8] dark:bg-zinc-800 dark:hover:bg-[#FF6B35]/15"
+                      className="flex h-12 items-center justify-center rounded-lg bg-zinc-50 text-2xl transition hover:scale-105 hover:bg-[#FBF6E3] dark:bg-zinc-800 dark:hover:bg-[#B57E14]/15"
                       aria-label={`Add ${s} sticker`}
                     >
                       {s}
@@ -1748,7 +1594,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                         className={cn(
                           'flex items-center gap-1 rounded-lg px-1.5 py-1.5 ring-1 transition',
                           isActive
-                            ? 'bg-[#FFF1E8] ring-[#FF6B35]/40 dark:bg-[#FF6B35]/10'
+                            ? 'bg-[#FBF6E3] ring-[#B57E14]/40 dark:bg-[#B57E14]/10'
                             : 'ring-transparent hover:bg-zinc-50 dark:hover:bg-zinc-800/60',
                         )}
                       >
@@ -1760,7 +1606,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                           className={cn(
                             'flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 dark:text-zinc-400',
                             !isBg && 'hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-white',
-                            isActive && 'text-[#FF6B35]',
+                            isActive && 'text-[#B57E14]',
                           )}
                         >
                           <Icon className="size-4" aria-hidden />
@@ -1789,7 +1635,7 @@ export function MemeEditor({ template, projectJson, projectTitle, homeMode = fal
                           onClick={() => toggleLayerLock(o)}
                           className={cn(
                             'rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200',
-                            locked && 'text-[#FF6B35] hover:text-[#FF6B35]',
+                            locked && 'text-[#B57E14] hover:text-[#B57E14]',
                           )}
                         >
                           {locked || isBg ? <Lock className="size-3.5" aria-hidden /> : <LockOpen className="size-3.5" aria-hidden />}

@@ -10,7 +10,7 @@ A production-ready meme template library and in-browser meme generator built wit
 - **Better Auth** (email/password, optional Google OAuth) with the official Drizzle adapter
 - **Fabric.js** canvas editor (`src/components/editor/MemeEditor.tsx`), lazy-loaded on editor routes
 - TanStack Query (infinite-scroll galleries, optimistic favorites), Zod validation, React Hook Form
-- Cloudflare R2 (S3-compatible) storage with local-disk fallback; Sharp for server image processing
+- Custom media-service storage with local-disk fallback; Sharp for server image processing
 - Redis + BullMQ workers (trending rescoring, provider cache warming) with graceful fallbacks
 
 ## Quick start
@@ -70,7 +70,7 @@ src/
   lib/
     server/        Drizzle-backed implementations (templates, projects, users, admin, search…)
     providers/     Imgflip (+ GIPHY legacy) adapters — cached, fail-soft, server-side only
-    storage/       R2/local storage abstraction + Sharp media pipeline (magic-byte validation)
+    storage/       media-service/local storage abstraction + Sharp media pipeline (magic-byte validation)
     auth/          Better Auth server + client
   db/
     schema/        auth.ts (Better Auth core), templates.ts, favorites.ts,
@@ -84,4 +84,5 @@ Notes: roles are `USER < MODERATOR < ADMIN`, enforced in server functions (sessi
 
 ## Environment
 
-See `.env.example`: `DATABASE_URL`, `BETTER_AUTH_SECRET`/`BETTER_AUTH_URL`, `IMGFLIP_API_BASE_URL`, optional `REDIS_URL`, optional R2 (`R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_URL`), Google OAuth (`GOOGLE_CLIENT_ID/SECRET`), `REQUIRE_POST_MODERATION` (legacy social tables). Password-reset emails currently log the reset URL server-side in `src/lib/auth/auth.server.ts` — wire a mailer there for production.
+See `.env.example`: `DATABASE_URL`, `BETTER_AUTH_SECRET`/`BETTER_AUTH_URL`, `IMGFLIP_API_BASE_URL`, optional `REDIS_URL`, custom media service (`MEDIA_SERVICE_URL`, `MEDIA_UPLOAD_SECRET`), Google OAuth (`GOOGLE_CLIENT_ID/SECRET`), `REQUIRE_POST_MODERATION` (legacy social tables). Password-reset emails currently log the reset URL server-side in `src/lib/auth/auth.server.ts` — wire a mailer there for production.
+

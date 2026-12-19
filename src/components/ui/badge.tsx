@@ -10,7 +10,7 @@ const badgeVariants = cva(
         default: 'border-transparent bg-brand-600 text-white',
         secondary: 'border-transparent bg-zinc-200 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200',
         outline: 'border-zinc-300 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300',
-        pop: 'border-transparent bg-pop-500/15 text-amber-700 dark:text-pop-400',
+        pop: 'border-transparent bg-pop-500/15 text-brand-800 dark:text-pop-400',
         success: 'border-transparent bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
         danger: 'border-transparent bg-red-500/15 text-red-600 dark:text-red-400',
       },

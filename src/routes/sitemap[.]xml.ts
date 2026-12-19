@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { APP_URL } from '#/lib/config'
 
-const STATIC_PATHS = ['/', '/templates', '/popular', '/categories']
+const STATIC_PATHS = ['/', '/create']
 
 /**
  * Dynamic sitemap: homepage, gallery pages and approved (active) template
@@ -30,7 +30,7 @@ export const Route = createFileRoute('/sitemap.xml')({
 
           for (const t of rows) {
             urls.push(
-              `<url><loc>${base}/templates/${encodeURIComponent(t.slug)}</loc><lastmod>${new Date(t.updatedAt).toISOString()}</lastmod><changefreq>weekly</changefreq></url>`,
+              `<url><loc>${base}/create/${encodeURIComponent(t.slug)}</loc><lastmod>${new Date(t.updatedAt).toISOString()}</lastmod><changefreq>weekly</changefreq></url>`,
             )
           }
         } catch {

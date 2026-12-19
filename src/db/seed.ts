@@ -12,10 +12,8 @@
  *   alex@memecraft.local  / Demo1234!
  */
 import 'dotenv/config'
-import { hashPassword } from 'better-auth/crypto'
 import { and, eq } from 'drizzle-orm'
 import { db, pool } from './index'
-import { user, account } from './schema/auth'
 import { categories } from './schema/categories'
 import { templates } from './schema/templates'
 import { fetchImgflipTemplates } from '../lib/providers/providers.server'
@@ -51,22 +49,6 @@ const FEATURED_NAMES = [
   'woman yelling at cat',
 ]
 
-async function ensureUser(input: { name: string; email: string; username: string; role: 'ADMIN' | 'USER'; password: string; bio?: string }) {
-  const existing = await db.query.user.findFirst({ where: eq(user.email, input.email), columns: { id: true } })
-  if (existing) return existing.id
-  const [row] = await db
-    .insert(user)
-    .values({ name: input.name, email: input.email, emailVerified: true, username: input.username, role: input.role, bio: input.bio })
-    .returning()
-  await db.insert(account).values({
-    accountId: row!.id,
-    providerId: 'credential',
-    userId: row!.id,
-    password: await hashPassword(input.password),
-  })
-  return row!.id
-}
-
 async function main() {
   console.log('[seed] Ensuring categories…')
   const catBySlug = new Map<string, string>()
@@ -82,24 +64,6 @@ async function main() {
     catBySlug.set(slug, row!.id)
     console.log(`[seed] category + ${c.name}`)
   }
-
-  console.log('[seed] Ensuring demo users…')
-  await ensureUser({
-    name: 'MemeCraft Admin',
-    email: 'admin@memecraft.local',
-    username: 'admin',
-    role: 'ADMIN',
-    password: 'Admin123!',
-    bio: 'Keeps the template library curated.',
-  })
-  await ensureUser({
-    name: 'Alex Rivers',
-    email: 'alex@memecraft.local',
-    username: 'alexcreates',
-    role: 'USER',
-    password: 'Demo1234!',
-    bio: 'Meme maker. Saves too many projects.',
-  })
 
   console.log('[seed] Syncing Imgflip templates…')
   const items = await fetchImgflipTemplates()
