@@ -17,7 +17,9 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
-  SlidersHorizontal,
+  MoreHorizontal,
+  PanelLeft,
+  PanelRight,
   Lock,
   LockOpen,
   Maximize2,
@@ -36,6 +38,7 @@ import {
 import { Button } from '#/components/ui/button'
 import { Input, Textarea } from '#/components/ui/input'
 import { Logo } from '#/components/layout/AppLayout'
+import { ThemeToggle } from '#/components/layout/ThemeToggle'
 import { listTemplates, recordTemplateUse } from '#/features/templates'
 import { cn } from '#/lib/utils'
 import type { TemplateOut } from '#/lib/server/templates.server'
@@ -208,6 +211,10 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
   const [stickerQuery, setStickerQuery] = useState('')
   const [sideFilter, setSideFilter] = useState<SideFilter>('all')
   const [mobilePanel, setMobilePanel] = useState<'templates' | 'edit' | null>(null)
+  const [leftCollapsed, setLeftCollapsed] = useState(false)
+  const [rightCollapsed, setRightCollapsed] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false)
   const [currentTemplate, setCurrentTemplate] = useState<TemplateOut | null>(template)
   const editorRootRef = useRef<HTMLDivElement>(null)
   const sidebarScrollRef = useRef<HTMLDivElement>(null)
@@ -297,6 +304,7 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
       strokeWidth: Math.max(1, Math.round(fontSize / 9)),
       textAlign: 'center',
       fontWeight: 'bold',
+      cornerSize: 24,
       ...opts,
     })
     return box
@@ -472,6 +480,7 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
       fontFamily: "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif",
       fontSize: 72,
       textAlign: 'center',
+      cornerSize: 24,
     })
     canvas.add(box); canvas.setActiveObject(box)
     canvas.requestRenderAll()
@@ -497,7 +506,7 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
       const img = new fabric.FabricImage(el)
       const targetW = Math.min(canvas.width * 0.5, el.naturalWidth || 300)
       if (img.width) img.scaleToWidth(targetW)
-      img.set({ left: canvas.width / 2, top: canvas.height / 2, originX: 'center', originY: 'center' })
+      img.set({ left: canvas.width / 2, top: canvas.height / 2, originX: 'center', originY: 'center', cornerSize: 24 })
       canvas.add(img); canvas.setActiveObject(img)
       canvas.requestRenderAll()
       setSelTick((t) => t + 1)
@@ -586,12 +595,28 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
     setZoomPct(clamped)
   }, [])
 
+  const stageAreaRef = useRef<HTMLDivElement>(null)
+  const [stageW, setStageW] = useState<number | null>(null)
+
+  const recalcStageWidth = useCallback(() => {
+    const el = stageAreaRef.current
+    if (!el) return
+    const availW = el.clientWidth - 24
+    const availH = el.clientHeight - 16
+    if (availW <= 0 || availH <= 0) return
+    const aspect = size.width / Math.max(1, size.height)
+    setStageW(Math.max(220, Math.min(availW, availH * aspect, 820)))
+  }, [size.width, size.height])
+
   const fitToScreen = useCallback(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     canvas.setViewportTransform([1, 0, 0, 1, 0, 0])
+    canvas.requestRenderAll()
     setZoomPct(100)
-  }, [])
+    recalcStageWidth()
+    setNotice('Canvas fitted to screen.')
+  }, [recalcStageWidth])
 
   // Keyboard shortcuts (ignored while typing in inputs)
   useEffect(() => {
@@ -687,6 +712,7 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
       setCurrentTemplate(t)
       initKeyRef.current = t.slug
       void setBackgroundImage(t.imageUrl, t.width, t.height)
+      setMobilePanel(null)
       void recordTemplateUse({ data: { slug: t.slug } }).catch(() => {})
       setTitle(`${t.name} meme`)
       setNotice(`Template switched to ${t.name}.`)
@@ -699,6 +725,21 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
     document.addEventListener('fullscreenchange', onFsChange)
     return () => document.removeEventListener('fullscreenchange', onFsChange)
   }, [])
+
+  // Mobile bottom sheets: Escape closes; background scroll locked while open.
+  useEffect(() => {
+    if (!mobilePanel) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobilePanel(null)
+    }
+    document.addEventListener('keydown', onKey)
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prevOverflow
+    }
+  }, [mobilePanel])
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -821,26 +862,14 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
 
   const sidebarItems = sidebarQuery.data?.pages.flatMap((p) => p.items) ?? []
 
-  // Fit the canvas into the available workspace (width AND height) so the
-  // whole template is visible without scrolling — preview size only;
-  // export always uses the full logical resolution.
-  const stageAreaRef = useRef<HTMLDivElement>(null)
-  const [stageW, setStageW] = useState<number | null>(null)
   useEffect(() => {
     const el = stageAreaRef.current
     if (!el) return
-    const update = () => {
-      const availW = el.clientWidth - 24
-      const availH = el.clientHeight - 16
-      if (availW <= 0 || availH <= 0) return
-      const aspect = size.width / Math.max(1, size.height)
-      setStageW(Math.max(220, Math.min(availW, availH * aspect, 820)))
-    }
-    update()
-    const ro = new ResizeObserver(update)
+    recalcStageWidth()
+    const ro = new ResizeObserver(recalcStageWidth)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [size.width, size.height])
+  }, [recalcStageWidth])
 
   const selectLayerObject = (obj: FObject) => {
     const canvas = canvasRef.current
@@ -856,7 +885,7 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
     <div
       ref={editorRootRef}
       className={cn(
-        'flex flex-col bg-[#F7F7F5] text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50',
+        'flex flex-col bg-[#F7F7F5] pb-[calc(60px+env(safe-area-inset-bottom))] text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50 lg:pb-0',
         homeMode
           ? 'h-[100dvh] overflow-hidden'
           : 'min-h-[calc(100vh-4rem)] overflow-x-hidden lg:h-[calc(100vh-4rem)] lg:overflow-hidden',
@@ -927,19 +956,20 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
           </div>
         </div>
 
-        {/* Right: History, Account, Download */}
+        {/* Right: History, Theme, Download */}
         <div className="flex items-center justify-end gap-1">
           <span className="hidden items-center gap-0.5 lg:flex">
-            <Button variant="ghost" size="iconSm" aria-label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => void undo()}>
+            <Button variant="ghost" size="iconSm" className="h-8 w-8" aria-label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => void undo()}>
               <Undo2 aria-hidden />
             </Button>
-            <Button variant="ghost" size="iconSm" aria-label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => void redo()}>
+            <Button variant="ghost" size="iconSm" className="h-8 w-8" aria-label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => void redo()}>
               <Redo2 aria-hidden />
             </Button>
           </span>
-          <Button variant="ghost" size="iconSm" aria-label="Reset editor" onClick={() => void resetEditor()}>
+          <Button variant="ghost" size="iconSm" className="hidden h-8 w-8 lg:inline-flex" aria-label="Reset editor" onClick={() => void resetEditor()}>
             <RotateCcw aria-hidden />
           </Button>
+          <ThemeToggle />
           <span className="mx-1 hidden h-5 w-px bg-zinc-200 dark:bg-zinc-800 sm:block" aria-hidden />
           <Button
             size="sm"
@@ -958,7 +988,7 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
         <button
           type="button"
           aria-label="Close panel"
-          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          className="fixed inset-0 z-[45] bg-black/40 lg:hidden"
           onClick={() => setMobilePanel(null)}
         />
       )}
@@ -967,11 +997,15 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
         {/* ---------- LEFT: Templates ---------- */}
         <aside
           className={cn(
-            'fixed inset-y-0 left-0 z-50 flex w-[85vw] max-w-[300px] -translate-x-full flex-col border-r border-[#E5E5E5] bg-white shadow-2xl transition-transform duration-200 dark:border-zinc-800 dark:bg-zinc-900 lg:static lg:z-auto lg:w-[260px] lg:max-w-none lg:-translate-x-0 lg:shadow-none',
-            mobilePanel === 'templates' && 'translate-x-0',
+            'fixed inset-x-0 bottom-0 z-50 flex max-h-[78dvh] translate-y-full flex-col rounded-t-2xl border-t border-[#E5E5E5] bg-white shadow-2xl transition-transform duration-200 dark:border-zinc-800 dark:bg-zinc-900 lg:static lg:z-auto lg:max-h-none lg:w-[220px] lg:translate-y-0 lg:rounded-none lg:border-r lg:border-t-0 lg:shadow-none xl:w-[260px]',
+            mobilePanel === 'templates' && 'translate-y-0',
+            leftCollapsed && 'lg:hidden',
           )}
           aria-label="Meme templates"
         >
+          <div className="flex justify-center pt-2 lg:hidden" aria-hidden="true">
+            <span className="h-1.5 w-10 rounded-full bg-zinc-300 dark:bg-zinc-600" />
+          </div>
           <div className="border-b border-[#E5E5E5] p-3 dark:border-zinc-800">
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-50">Templates</h2>
@@ -1112,21 +1146,63 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
         <main className="order-1 flex min-h-0 min-w-0 flex-1 flex-col lg:order-2 lg:overflow-y-auto" aria-label="Canvas workspace">
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
             <div className="flex w-full items-center justify-between gap-2 lg:w-auto">
-              <span className="flex shrink-0 items-center gap-1.5 lg:hidden">
-                <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setMobilePanel('templates')}>
-                  <LayoutGrid aria-hidden /> Templates
+              <span className="hidden shrink-0 items-center gap-1 lg:flex">
+                <Button variant="ghost" size="iconSm" aria-label="Toggle templates panel" aria-pressed={!leftCollapsed} onClick={() => setLeftCollapsed((v) => !v)}>
+                  <PanelLeft aria-hidden />
                 </Button>
-                <Button variant="outline" size="sm" className="rounded-lg" onClick={() => setMobilePanel('edit')}>
-                  <SlidersHorizontal aria-hidden /> Edit
+                <Button variant="ghost" size="iconSm" aria-label="Toggle properties panel" aria-pressed={!rightCollapsed} onClick={() => setRightCollapsed((v) => !v)}>
+                  <PanelRight aria-hidden />
                 </Button>
               </span>
-              <div className="min-w-0 text-right lg:text-left">
-                <h2 className="max-w-44 truncate text-sm font-bold text-zinc-900 dark:text-zinc-50 sm:max-w-xs">
-                  {currentTemplate?.name ?? 'Blank canvas'}
-                </h2>
-                <p className="truncate text-[11px] font-medium text-zinc-400">
-                  {size.width} × {size.height} px{currentTemplate ? ` · ${currentTemplate.source}` : ''}
-                </p>
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 lg:flex-initial">
+                <div className="min-w-0 text-left">
+                  <h2 className="max-w-44 truncate text-sm font-bold text-zinc-900 dark:text-zinc-50 sm:max-w-xs">
+                    {currentTemplate?.name ?? 'Blank canvas'}
+                  </h2>
+                  <p className="truncate text-[11px] font-medium text-zinc-400">
+                    {size.width} × {size.height} px{currentTemplate ? ` · ${currentTemplate.source}` : ''}
+                  </p>
+                </div>
+                <span className="flex shrink-0 items-center">
+                  <Button variant="ghost" size="iconSm" className="h-10 w-10 lg:h-8 lg:w-8" aria-label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => void undo()}>
+                    <Undo2 aria-hidden />
+                  </Button>
+                  <Button variant="ghost" size="iconSm" className="h-10 w-10 lg:h-8 lg:w-8" aria-label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={() => void redo()}>
+                    <Redo2 aria-hidden />
+                  </Button>
+                  <span className="relative">
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      className="h-10 w-10 lg:h-8 lg:w-8"
+                      aria-label="More canvas actions"
+                      aria-expanded={toolbarMenuOpen}
+                      aria-haspopup="menu"
+                      onClick={() => setToolbarMenuOpen((v) => !v)}
+                    >
+                      <MoreHorizontal aria-hidden />
+                    </Button>
+                    {toolbarMenuOpen && (
+                      <>
+                        <button type="button" aria-label="Close menu" className="fixed inset-0 z-40 cursor-default" onClick={() => setToolbarMenuOpen(false)} />
+                        <div role="menu" className="absolute right-0 top-full z-50 mt-1.5 w-48 rounded-xl border border-[#E5E5E5] bg-white p-1 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
+                          <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800" onClick={() => { setToolbarMenuOpen(false); void resetEditor() }}>
+                            <RotateCcw className="size-4" aria-hidden /> Reset editor
+                          </button>
+                          <button type="button" role="menuitem" aria-pressed={showGrid} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800" onClick={() => { setShowGrid((g) => !g); setMenuOpen(false); setToolbarMenuOpen(false) }}>
+                            <LayoutGrid className="size-4" aria-hidden /> Toggle grid
+                          </button>
+                          <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800" onClick={() => { fitToScreen(); setToolbarMenuOpen(false) }}>
+                            <Maximize2 className="size-4" aria-hidden /> Fit to screen
+                          </button>
+                          <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800" onClick={() => { setToolbarMenuOpen(false); void toggleFullscreen() }}>
+                            {isFullscreen ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />} Fullscreen
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </span>
+                </span>
               </div>
             </div>
             <div className="mx-auto flex items-center gap-0.5 rounded-lg border border-[#E5E5E5] bg-white p-0.5 dark:border-zinc-800 dark:bg-zinc-900 lg:ml-auto lg:mr-0" role="group" aria-label="Canvas view controls">
@@ -1174,12 +1250,25 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
               style={{
                 width: stageW ? `${stageW}px` : '100%',
                 aspectRatio: `${size.width} / ${size.height}`,
-                backgroundImage: showGrid ? 'radial-gradient(circle, rgba(0,0,0,0.12) 1px, transparent 1px)' : undefined,
-                backgroundSize: showGrid ? '20px 20px' : undefined,
               }}
               aria-label="Meme canvas"
             >
               <canvas ref={canvasElRef} aria-label="Editable meme canvas. Use the panels to add and edit text, images and stickers." />
+              {showGrid && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-10"
+                  style={{
+                    backgroundImage: [
+                      'linear-gradient(to right, rgba(181, 126, 20, 0.35) 1px, transparent 1px)',
+                      'linear-gradient(to bottom, rgba(181, 126, 20, 0.35) 1px, transparent 1px)',
+                      'linear-gradient(to right, rgba(255, 255, 255, 0.25) 1px, transparent 1px)',
+                      'linear-gradient(to bottom, rgba(255, 255, 255, 0.25) 1px, transparent 1px)',
+                    ].join(','),
+                    backgroundSize: '24px 24px',
+                  }}
+                />
+              )}
               {!ready && (
                 <div className="absolute inset-0 flex items-center justify-center gap-2 bg-white/70 text-sm font-semibold text-zinc-600 dark:bg-zinc-900/70 dark:text-zinc-300">
                   <Loader2 className="size-5 animate-spin" aria-hidden /> Loading editor…
@@ -1190,9 +1279,9 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
 
           {/* Export / save bar */}
           <div className="shrink-0 border-t border-[#E5E5E5] bg-white px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900 sm:px-4">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Meme title" aria-label="Meme title" className="h-9 w-full rounded-lg sm:w-48" maxLength={120} />
-              <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-start">
+            <div className="scroll-thin flex items-center gap-2.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Meme title" aria-label="Meme title" className="h-9 w-36 shrink-0 rounded-lg sm:w-48" maxLength={120} />
+              <div className="flex shrink-0 items-center gap-3">
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
                   Format
                   <select value={exportFormat} onChange={(e) => setExportFormat(e.target.value as 'png' | 'jpeg')} className="h-9 rounded-lg border border-zinc-300 bg-white px-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50" aria-label="Export format">
@@ -1209,8 +1298,8 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
                   </select>
                 </label>
               </div>
-              <span className="flex w-full sm:ml-auto sm:w-auto sm:items-center">
-                <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => void copyToClipboard()} disabled={!ready}>
+              <span className="flex shrink-0 items-center sm:ml-auto">
+                <Button variant="outline" size="sm" className="shrink-0" onClick={() => void copyToClipboard()} disabled={!ready}>
                   {copied ? <Check aria-hidden /> : <Copy aria-hidden />} {copied ? 'Copied!' : 'Copy image'}
                 </Button>
               </span>
@@ -1223,11 +1312,15 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
         {/* ---------- RIGHT: Tools & properties ---------- */}
         <aside
           className={cn(
-            'fixed inset-y-0 right-0 z-50 flex w-[85vw] max-w-[320px] translate-x-full flex-col border-l border-[#E5E5E5] bg-white shadow-2xl transition-transform duration-200 dark:border-zinc-800 dark:bg-zinc-900 lg:static lg:z-auto lg:w-[300px] lg:max-w-none lg:translate-x-0 lg:shadow-none',
-            mobilePanel === 'edit' && 'translate-x-0',
+            'fixed inset-x-0 bottom-0 z-50 flex max-h-[78dvh] translate-y-full flex-col rounded-t-2xl border-t border-[#E5E5E5] bg-white shadow-2xl transition-transform duration-200 dark:border-zinc-800 dark:bg-zinc-900 lg:static lg:z-auto lg:max-h-none lg:w-[260px] lg:translate-y-0 lg:rounded-none lg:border-l lg:border-t-0 lg:shadow-none xl:w-[300px]',
+            mobilePanel === 'edit' && 'translate-y-0',
+            rightCollapsed && 'lg:hidden',
           )}
           aria-label="Editor tools and properties"
         >
+          <div className="flex justify-center pt-2 lg:hidden" aria-hidden="true">
+            <span className="h-1.5 w-10 rounded-full bg-zinc-300 dark:bg-zinc-600" />
+          </div>
           <div className="flex shrink-0 border-b border-[#E5E5E5] dark:border-zinc-800" role="tablist" aria-label="Editor panels">
             {([
               ['text', 'Text', Type],
@@ -1684,6 +1777,51 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
           </div>
         </aside>
       </div>
+
+      {/* ---------- Mobile bottom toolbar ---------- */}
+      <nav
+        aria-label="Editor panels"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E5E5E5] bg-white pb-[env(safe-area-inset-bottom)] dark:border-zinc-800 dark:bg-zinc-900 lg:hidden"
+      >
+        <div className="flex">
+          {(
+            [
+              ['templates', 'Templates', LayoutGrid],
+              ['text', 'Text', Type],
+              ['images', 'Images', ImagePlus],
+              ['stickers', 'Stickers', Smile],
+            ] as const
+          ).map(([id, label, Icon]) => {
+            const active =
+              id === 'templates' ? mobilePanel === 'templates' : mobilePanel === 'edit' && rightTab === id
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  if (id === 'templates') {
+                    setMobilePanel((p) => (p === 'templates' ? null : 'templates'))
+                  } else {
+                    if (mobilePanel === 'edit' && rightTab === id) {
+                      setMobilePanel(null)
+                    } else {
+                      setRightTab(id)
+                      setMobilePanel('edit')
+                    }
+                  }
+                }}
+                className={cn(
+                  'flex min-h-[60px] flex-1 flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors',
+                  active ? 'text-brand-600 dark:text-brand-400' : 'text-zinc-500 dark:text-zinc-400',
+                )}
+              >
+                <Icon className="size-5" aria-hidden /> {label}
+              </button>
+            )
+          })}
+        </div>
+      </nav>
 
       {/* ---------- Status bar ---------- */}
       <div className="hidden shrink-0 items-center gap-4 border-t border-[#E5E5E5] bg-white px-4 py-1.5 text-[11px] font-medium text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 sm:flex">
