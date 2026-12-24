@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { MemeEditor } from '#/components/editor/MemeEditor'
+import { DelayedLoader } from '#/components/ui/loader'
 import { APP_NAME } from '#/lib/config'
 import { getHomeSections } from '#/features/templates'
 
@@ -61,7 +62,8 @@ function HomeEditor() {
 
   if (query.isPending && !template) {
     return (
-      <div className="flex h-[100dvh] items-center justify-center bg-[#F7F7F5] dark:bg-zinc-950" aria-busy="true" aria-label="Loading editor">
+      <div className="flex h-[100dvh] flex-col items-center justify-center gap-2 bg-[#F7F7F5] px-4 dark:bg-zinc-950" aria-busy="true" aria-label="Loading editor">
+        <DelayedLoader delayMs={300} />
         <div className="h-2/3 w-full max-w-3xl animate-pulse rounded-2xl bg-zinc-200/70 dark:bg-zinc-800/70" />
       </div>
     )

@@ -1,13 +1,12 @@
 # MemeCraft — Meme Template & Generator
 
-A production-ready meme template library and in-browser meme generator built with **TanStack Start**, **PostgreSQL + Drizzle ORM**, **Better Auth (Drizzle adapter)**, and **Fabric.js**. Browse templates from Imgflip (synced into Postgres) or first-party uploads, customize text/images/stickers on a canvas, and download PNG/JPG. Anonymous use works; logging in enables favorites and saved editable projects. Branding is configurable via `VITE_APP_NAME` / `VITE_APP_TAGLINE`.
+A production-ready meme template library and in-browser meme generator built with **TanStack Start**, **MongoDB** (official driver), and **Fabric.js**. Browse templates from Imgflip (synced into MongoDB) or first-party uploads, customize text/images/stickers on a canvas, and download PNG/JPG. Anonymous use works; logging in enables favorites and saved editable projects. Branding is configurable via `VITE_APP_NAME` / `VITE_APP_TAGLINE`.
 
 ## Stack
 
 - TanStack Start (SSR) + React 19 + TypeScript + TanStack Router (file-based)
 - Tailwind CSS v4 + custom shadcn-style UI components (`src/components/ui`)
-- PostgreSQL 16 via **Drizzle ORM** (`src/db/schema/*`, migrations in `drizzle/`) — no Prisma
-- **Better Auth** (email/password, optional Google OAuth) with the official Drizzle adapter
+- MongoDB via the official `mongodb` driver (`src/db/index.ts`, document types in `src/db/models.ts`) — local Docker or hosted (e.g. MongoDB Atlas on Vercel)
 - **Fabric.js** canvas editor (`src/components/editor/MemeEditor.tsx`), lazy-loaded on editor routes
 - TanStack Query (infinite-scroll galleries, optimistic favorites), Zod validation, React Hook Form
 - Custom media-service storage with local-disk fallback; Sharp for server image processing
@@ -17,10 +16,9 @@ A production-ready meme template library and in-browser meme generator built wit
 
 ```bash
 pnpm install
-cp .env.example .env        # set BETTER_AUTH_SECRET; DATABASE_URL points at port 5433
-docker compose up -d        # PostgreSQL (5433) + Redis (6379)
-pnpm db:migrate             # apply Drizzle migrations
-pnpm db:seed                # categories + demo accounts + Imgflip template sync (~100 templates)
+cp .env.example .env        # set MONGODB_URI (local Docker or your Atlas connection string)
+docker compose up -d        # MongoDB (27017) + Redis (6379)
+pnpm db:seed                # indexes + categories + Imgflip template sync (~100 templates)
 pnpm dev                    # http://localhost:3000
 ```
 
@@ -32,16 +30,12 @@ Demo accounts (seeded, local dev only): `admin@memecraft.local / Admin123!` (ADM
 |---|---|
 | `pnpm dev` / `pnpm build` / `pnpm preview` | Dev server / production build / preview |
 | `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm db:generate` | Generate a Drizzle migration from the schema |
-| `pnpm db:migrate` | Apply migrations |
-| `pnpm db:push` | Push schema directly (dev only) |
-| `pnpm db:studio` | Drizzle Studio |
-| `pnpm db:seed` | Seed categories/users and sync Imgflip templates (idempotent) |
+| `pnpm db:seed` | Create indexes + seed categories and sync Imgflip templates (idempotent) |
 | `pnpm worker` | BullMQ workers (trending, media, ingestion, cleanup) |
 
 ## Features
 
-**Template library** — Imgflip templates synced server-side into Postgres (`template` table: source, sourceTemplateId, category, featured/active flags, real `usageCount` from editor opens, `template_view` rows for view analytics). Cached provider responses, graceful degradation when Imgflip is unreachable, heuristic category assignment on sync, admin curation (feature/archive/edit/delete, custom uploads).
+**Template library** — Imgflip templates synced server-side into MongoDB (`templates` collection: source, sourceTemplateId, category, featured/active flags, real `usageCount` from editor opens, `template_views` documents for view analytics). Cached provider responses, graceful degradation when Imgflip is unreachable, heuristic category assignment on sync, admin curation (feature/archive/edit/delete, custom uploads).
 
 **Gallery** — `/templates` with name search, category filter, sort (most used / trending by recent views / newest), infinite scrolling, skeletons, empty/error states. `/popular`, `/categories`, per-template landing pages (`/templates/$slug`) with breadcrumbs, stats, explainers and related templates. Homepage hero (prominent search + featured preview) with Trending / Popular / Recently Added / Classic / Animals / Reaction / Gaming / Movie sections.
 
@@ -68,21 +62,20 @@ src/
   components/      ui/ layout/ templates/ editor/ auth/
   features/        TanStack server functions: templates, projects, users, admin, providers
   lib/
-    server/        Drizzle-backed implementations (templates, projects, users, admin, search…)
+    server/        MongoDB-backed implementations (templates, projects, users, admin, search…)
     providers/     Imgflip (+ GIPHY legacy) adapters — cached, fail-soft, server-side only
     storage/       media-service/local storage abstraction + Sharp media pipeline (magic-byte validation)
     auth/          Better Auth server + client
   db/
-    schema/        auth.ts (Better Auth core), templates.ts, favorites.ts,
-                   generated-memes.ts, template-views.ts, categories.ts, …
-    seed.ts        categories + demo users + Imgflip sync
+    index.ts       MongoClient singleton (global-cached for serverless) + index setup
+    models.ts      collection document types: templates, categories, template_views, …
+    seed.ts        indexes + categories + Imgflip sync
 workers/           BullMQ workers (trending/media/ingestion/cleanup)
-drizzle/           generated migrations
 ```
 
 Notes: roles are `USER < MODERATOR < ADMIN`, enforced in server functions (sessions re-read from DB). Editor export happens client-side with Fabric; Sharp is only used server-side for uploaded stills. Template images keep their source attribution on landing pages — review Imgflip's current terms before any commercial redistribution.
 
 ## Environment
 
-See `.env.example`: `DATABASE_URL`, `BETTER_AUTH_SECRET`/`BETTER_AUTH_URL`, `IMGFLIP_API_BASE_URL`, optional `REDIS_URL`, custom media service (`MEDIA_SERVICE_URL`, `MEDIA_UPLOAD_SECRET`), Google OAuth (`GOOGLE_CLIENT_ID/SECRET`), `REQUIRE_POST_MODERATION` (legacy social tables). Password-reset emails currently log the reset URL server-side in `src/lib/auth/auth.server.ts` — wire a mailer there for production.
+See `.env.example`: `MONGODB_URI` (local Docker `mongodb://localhost:27017/memecraft` or your MongoDB Atlas connection string — on Vercel, add it in Project Settings → Environment Variables), optional `MONGODB_DB`, `IMGFLIP_API_BASE_URL`, optional `REDIS_URL`, custom media service (`MEDIA_SERVICE_URL`, `MEDIA_UPLOAD_SECRET`).
 

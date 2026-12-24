@@ -17,16 +17,15 @@ export const Route = createFileRoute('/sitemap.xml')({
         )
 
         try {
-          const { db } = await import('#/db/index')
-          const { templates } = await import('#/db/schema/templates')
-          const { eq, desc } = await import('drizzle-orm')
+          const { getDb } = await import('#/db/index')
+          const { templatesCollection } = await import('#/db/models')
 
-          const rows = await db
-            .select({ slug: templates.slug, updatedAt: templates.updatedAt })
-            .from(templates)
-            .where(eq(templates.isActive, true))
-            .orderBy(desc(templates.updatedAt))
+          const db = await getDb()
+          const rows = await templatesCollection(db)
+            .find({ isActive: true }, { projection: { slug: 1, updatedAt: 1 } })
+            .sort({ updatedAt: -1 })
             .limit(10000)
+            .toArray()
 
           for (const t of rows) {
             urls.push(

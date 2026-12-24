@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Home, PenSquare, Search } from 'lucide-react'
 import { Button } from '#/components/ui/button'
 import { Input } from '#/components/ui/input'
-import { ThemeToggle } from '#/components/layout/ThemeToggle'
 import { APP_NAME } from '#/lib/config'
 import { cn } from '#/lib/utils'
 
@@ -90,8 +89,6 @@ function Header() {
           >
             <Search className="size-4" aria-hidden />
           </Button>
-
-          <ThemeToggle />
 
           <Button
             size="sm"

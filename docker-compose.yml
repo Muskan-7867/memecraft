@@ -1,31 +1,27 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: memeverse-postgres
+  mongo:
+    image: mongo:7
+    container_name: memecraft-mongo
     restart: unless-stopped
-    environment:
-      POSTGRES_USER: memeverse
-      POSTGRES_PASSWORD: memeverse
-      POSTGRES_DB: memeverse
     ports:
-      - "5433:5432"
+      - "27017:27017"
     volumes:
-      - memeverse-pgdata:/var/lib/postgresql/data
+      - memecraft-mongodata:/data/db
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U memeverse -d memeverse"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
       interval: 5s
       timeout: 3s
       retries: 20
 
   redis:
     image: redis:7-alpine
-    container_name: memeverse-redis
+    container_name: memecraft-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
     volumes:
-      - memeverse-redisdata:/data
+      - memecraft-redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -33,5 +29,5 @@ services:
       retries: 20
 
 volumes:
-  memeverse-pgdata:
-  memeverse-redisdata:
+  memecraft-mongodata:
+  memecraft-redisdata:

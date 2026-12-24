@@ -1,7 +1,7 @@
 import { Worker } from 'bullmq'
-import { eq } from 'drizzle-orm'
-import { db } from '../src/db'
-import { media } from '../src/db/schema/media'
+import { ObjectId } from 'mongodb'
+import { getDb } from '../src/db'
+import { mediaCollection } from '../src/db/models'
 import { QUEUE_NAMES } from '../src/lib/queues/queue.server'
 
 export function startMediaWorker(connection: any) {
@@ -9,9 +9,10 @@ export function startMediaWorker(connection: any) {
     QUEUE_NAMES.media,
     async (job) => {
       const { postId, mediaType } = job.data as { postId?: string; mediaType?: string }
-      if (!postId) return
-      const rows = await db.select().from(media).where(eq(media.postId, postId)).limit(1)
-      if (!rows.length) return
+      if (!postId || !ObjectId.isValid(postId)) return
+      const db = await getDb()
+      const row = await mediaCollection(db).findOne({ postId: new ObjectId(postId) })
+      if (!row) return
       console.info(`[media.worker] Verified ${mediaType ?? 'MEDIA'} for post ${postId}`)
     },
     { connection, concurrency: 4 },

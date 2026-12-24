@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { createFileRoute, notFound } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { MemeEditor } from '#/components/editor/MemeEditor'
+import { DelayedLoader } from '#/components/ui/loader'
 import { APP_NAME, APP_URL } from '#/lib/config'
 import { getTemplateBySlug, recordTemplateUse } from '#/features/templates'
 
@@ -61,7 +62,8 @@ function TemplateEditor() {
 
   if (!template) {
     return (
-      <div className="flex h-[60vh] items-center justify-center" aria-busy="true">
+      <div className="flex h-[60vh] flex-col items-center justify-center gap-2 px-4" aria-busy="true">
+        <DelayedLoader delayMs={300} />
         <div className="h-64 w-full max-w-2xl animate-pulse rounded-3xl bg-zinc-200/70 dark:bg-zinc-800/70" />
       </div>
     )

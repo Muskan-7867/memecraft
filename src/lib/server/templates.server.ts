@@ -1,8 +1,13 @@
-import { and, desc, eq, ilike, sql } from 'drizzle-orm'
-import { db } from '#/db/index'
-import { templates } from '#/db/schema/templates'
-import { categories } from '#/db/schema/categories'
-import { templateViews } from '#/db/schema/template-views'
+import { ObjectId, type Db, type Document, type Filter } from 'mongodb'
+import { ensureIndexes, getDb } from '#/db/index'
+import {
+  categoriesCollection,
+  templatesCollection,
+  templateViewsCollection,
+  type TemplateDoc,
+  type TemplateViewDoc,
+  COLLECTIONS,
+} from '#/db/models'
 import { fetchImgflipTemplates } from '#/lib/providers/providers.server'
 import { slugify } from '#/lib/utils'
 
@@ -66,15 +71,16 @@ export function guessCategorySlug(name: string): string {
   return 'funny-situations'
 }
 
-type TemplateRow = typeof templates.$inferSelect & {
+type TemplateRow = TemplateDoc & {
   categoryName?: string | null
   categorySlug?: string | null
   viewCount?: number
+  recentViewCount?: number
 }
 
 function toOut(r: TemplateRow): TemplateOut {
   return {
-    id: r.id,
+    id: r._id.toString(),
     name: r.name,
     slug: r.slug,
     imageUrl: r.imageUrl,
@@ -84,7 +90,7 @@ function toOut(r: TemplateRow): TemplateOut {
     source: r.source,
     category:
       r.categoryId && r.categoryName
-        ? { id: r.categoryId, name: r.categoryName, slug: r.categorySlug ?? '' }
+        ? { id: r.categoryId.toString(), name: r.categoryName, slug: r.categorySlug ?? '' }
         : null,
     isFeatured: r.isFeatured,
     isActive: r.isActive,
@@ -125,34 +131,77 @@ async function fallbackImgflipTemplates(): Promise<TemplateOut[]> {
   })
 }
 
-const viewCountSql = sql<number>`(select count(*)::int from "template_view" tv where tv."template_id" = ${templates.id})`
-const recentViewsSql = sql<number>`(select count(*)::int from "template_view" tv where tv."template_id" = ${templates.id} and tv."created_at" >= now() - interval '7 days')`
+type SortKind = 'popular' | 'newest' | 'trending'
 
-function baseSelect() {
-  return db
-    .select({
-      id: templates.id,
-      name: templates.name,
-      slug: templates.slug,
-      imageUrl: templates.imageUrl,
-      width: templates.width,
-      height: templates.height,
-      boxCount: templates.boxCount,
-      source: templates.source,
-      sourceTemplateId: templates.sourceTemplateId,
-      categoryId: templates.categoryId,
-      isFeatured: templates.isFeatured,
-      isActive: templates.isActive,
-      usageCount: templates.usageCount,
-      createdById: templates.createdById,
-      createdAt: templates.createdAt,
-      updatedAt: templates.updatedAt,
-      categoryName: categories.name,
-      categorySlug: categories.slug,
-      viewCount: viewCountSql,
-    })
-    .from(templates)
-    .leftJoin(categories, eq(templates.categoryId, categories.id))
+const SORT_SPECS: Record<SortKind, Document> = {
+  popular: { usageCount: -1, createdAt: -1, _id: -1 },
+  newest: { createdAt: -1, _id: -1 },
+  trending: { recentViewCount: -1, usageCount: -1, _id: -1 },
+}
+
+/**
+ * Templates query with the category join and view counts computed in one
+ * aggregation (replaces the old SQL subqueries + LEFT JOIN). Returns at
+ * most `limit` docs after `offset`.
+ */
+async function queryTemplates(
+  db: Db,
+  match: Filter<TemplateDoc>,
+  sort: SortKind,
+  limit: number,
+  offset = 0,
+): Promise<TemplateRow[]> {
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+  const pipeline: Document[] = [
+    { $match: match },
+    {
+      $lookup: {
+        from: COLLECTIONS.categories,
+        localField: 'categoryId',
+        foreignField: '_id',
+        as: 'category',
+      },
+    },
+    {
+      $lookup: {
+        from: COLLECTIONS.templateViews,
+        localField: '_id',
+        foreignField: 'templateId',
+        as: 'views',
+      },
+    },
+    {
+      $addFields: {
+        categoryName: { $arrayElemAt: ['$category.name', 0] },
+        categorySlug: { $arrayElemAt: ['$category.slug', 0] },
+        viewCount: { $size: '$views' },
+        recentViewCount: {
+          $size: {
+            $filter: {
+              input: '$views',
+              as: 'view',
+              cond: { $gte: ['$$view.createdAt', since] },
+            },
+          },
+        },
+      },
+    },
+    { $project: { views: 0, category: 0 } },
+    { $sort: SORT_SPECS[sort] },
+  ]
+  if (offset > 0) pipeline.push({ $skip: offset })
+  pipeline.push({ $limit: limit })
+
+  return templatesCollection(db).aggregate<TemplateRow>(pipeline).toArray()
+}
+
+async function categoryIdBySlug(db: Db, slug: string): Promise<ObjectId | null> {
+  const cat = await categoriesCollection(db).findOne({ slug }, { projection: { _id: 1 } })
+  return cat?._id ?? null
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 export interface ListTemplatesInput {
@@ -197,30 +246,25 @@ export async function listTemplatesImpl(
   const offset = Math.max(0, input.offset ?? 0)
 
   try {
-    const conditions: any[] = [eq(templates.isActive, true)]
-    if (input.categorySlug) conditions.push(eq(categories.slug, input.categorySlug))
-    if (input.featuredOnly) conditions.push(eq(templates.isFeatured, true))
-    if (input.q?.trim()) conditions.push(ilike(templates.name, `%${input.q.trim()}%`))
+    const db = await getDb()
+    const match: Filter<TemplateDoc> = { isActive: true }
+    if (input.categorySlug) {
+      const categoryId = await categoryIdBySlug(db, input.categorySlug)
+      if (!categoryId) return { items: [], total: 0, hasMore: false }
+      match.categoryId = categoryId
+    }
+    if (input.featuredOnly) match.isFeatured = true
+    if (input.q?.trim()) {
+      match.name = { $regex: escapeRegExp(input.q.trim()), $options: 'i' }
+    }
 
-    const orderBy =
-      input.sort === 'newest'
-        ? [desc(templates.createdAt), desc(templates.id)]
-        : input.sort === 'trending'
-          ? [desc(recentViewsSql), desc(templates.usageCount), desc(templates.id)]
-          : [desc(templates.usageCount), desc(templates.createdAt), desc(templates.id)]
-
-    const [rows, totalRows] = await Promise.all([
-      baseSelect().where(and(...conditions)).orderBy(...orderBy).limit(limit).offset(offset),
-      db
-        .select({ c: sql<number>`count(*)::int` })
-        .from(templates)
-        .leftJoin(categories, eq(templates.categoryId, categories.id))
-        .where(and(...conditions)),
+    const [rows, total] = await Promise.all([
+      queryTemplates(db, match, input.sort ?? 'popular', limit, offset),
+      templatesCollection(db).countDocuments(match),
     ])
 
-    const total = Number(totalRows[0]?.c ?? 0)
     if (total > 0 || input.q?.trim() || input.categorySlug) {
-      return { items: (rows as TemplateRow[]).map(toOut), total, hasMore: offset + limit < total }
+      return { items: rows.map(toOut), total, hasMore: offset + limit < total }
     }
   } catch {
     /* Fall back to live Imgflip API when DB is unavailable (e.g. serverless without DB) */
@@ -232,11 +276,9 @@ export async function listTemplatesImpl(
 
 export async function getTemplateBySlugImpl(slug: string): Promise<TemplateOut | null> {
   try {
-    const rows = await baseSelect()
-      .where(and(eq(templates.slug, slug), eq(templates.isActive, true)))
-      .limit(1)
-    const row = rows[0] as TemplateRow | undefined
-    if (row) return toOut(row)
+    const db = await getDb()
+    const rows = await queryTemplates(db, { slug, isActive: true }, 'popular', 1)
+    if (rows[0]) return toOut(rows[0])
   } catch {
     /* Fall back to Imgflip */
   }
@@ -247,22 +289,21 @@ export async function getTemplateBySlugImpl(slug: string): Promise<TemplateOut |
 
 export async function getRelatedTemplatesImpl(templateId: string, limit = 8): Promise<TemplateOut[]> {
   try {
-    const current = await db.query.templates.findFirst({
-      where: eq(templates.id, templateId),
-      columns: { categoryId: true },
-    })
-    if (current?.categoryId) {
-      const rows = await baseSelect()
-        .where(
-          and(
-            eq(templates.isActive, true),
-            eq(templates.categoryId, current.categoryId),
-            sql`${templates.id} <> ${templateId}::uuid`,
-          ),
+    const db = await getDb()
+    if (ObjectId.isValid(templateId)) {
+      const current = await templatesCollection(db).findOne(
+        { _id: new ObjectId(templateId) },
+        { projection: { categoryId: 1 } },
+      )
+      if (current?.categoryId) {
+        const rows = await queryTemplates(
+          db,
+          { isActive: true, categoryId: current.categoryId, _id: { $ne: current._id } },
+          'popular',
+          limit,
         )
-        .orderBy(desc(templates.usageCount), desc(templates.createdAt))
-        .limit(limit)
-      return (rows as TemplateRow[]).map(toOut)
+        return rows.map(toOut)
+      }
     }
   } catch {
     /* Fall back to Imgflip */
@@ -284,35 +325,32 @@ const HOME_CATEGORY_SLUGS = ['classic-memes', 'animals', 'reaction-memes', 'gami
 
 export async function getHomeSectionsImpl(): Promise<HomeSections> {
   try {
-    const active = eq(templates.isActive, true)
+    const db = await getDb()
+    const active: Filter<TemplateDoc> = { isActive: true }
     const [featuredRows, trendingRows, popularRows, recentRows] = await Promise.all([
-      baseSelect()
-        .where(and(active, eq(templates.isFeatured, true)))
-        .orderBy(desc(templates.usageCount), desc(templates.createdAt))
-        .limit(1),
-      baseSelect().where(active).orderBy(desc(recentViewsSql), desc(templates.usageCount)).limit(8),
-      baseSelect().where(active).orderBy(desc(templates.usageCount), desc(templates.createdAt)).limit(8),
-      baseSelect().where(active).orderBy(desc(templates.createdAt)).limit(8),
+      queryTemplates(db, { ...active, isFeatured: true }, 'popular', 1),
+      queryTemplates(db, active, 'trending', 8),
+      queryTemplates(db, active, 'popular', 8),
+      queryTemplates(db, active, 'newest', 8),
     ])
 
     if (popularRows.length > 0) {
-      const byCategory: Record<string, TemplateOut[]> = {}
-      await Promise.all(
+      const byCategoryEntries = await Promise.all(
         HOME_CATEGORY_SLUGS.map(async (slug) => {
-          const rows = await baseSelect()
-            .where(and(active, eq(categories.slug, slug)))
-            .orderBy(desc(templates.usageCount), desc(templates.createdAt))
-            .limit(8)
-          byCategory[slug] = (rows as TemplateRow[]).map(toOut)
+          const categoryId = await categoryIdBySlug(db, slug)
+          if (!categoryId) return [slug, []] as const
+          const rows = await queryTemplates(db, { ...active, categoryId }, 'popular', 8)
+          return [slug, rows.map(toOut)] as const
         }),
       )
+      const byCategory: Record<string, TemplateOut[]> = Object.fromEntries(byCategoryEntries)
 
-      const featured = featuredRows[0] ? toOut(featuredRows[0] as TemplateRow) : null
+      const featured = featuredRows[0] ? toOut(featuredRows[0]) : null
       return {
         featured,
-        trending: (trendingRows as TemplateRow[]).map(toOut),
-        popular: (popularRows as TemplateRow[]).map(toOut),
-        recent: (recentRows as TemplateRow[]).map(toOut),
+        trending: trendingRows.map(toOut),
+        popular: popularRows.map(toOut),
+        recent: recentRows.map(toOut),
         byCategory,
       }
     }
@@ -336,12 +374,18 @@ export async function getHomeSectionsImpl(): Promise<HomeSections> {
 
 export async function recordTemplateViewImpl(slug: string): Promise<{ ok: boolean }> {
   try {
-    const row = await db.query.templates.findFirst({
-      where: eq(templates.slug, slug),
-      columns: { id: true, isActive: true },
-    })
-    if (!row || !row.isActive) return { ok: false }
-    await db.insert(templateViews).values({ templateId: row.id })
+    const db = await getDb()
+    const row = await templatesCollection(db).findOne(
+      { slug, isActive: true },
+      { projection: { _id: 1 } },
+    )
+    if (!row) return { ok: false }
+    const view: TemplateViewDoc = {
+      _id: new ObjectId(),
+      templateId: row._id,
+      createdAt: new Date(),
+    }
+    await templateViewsCollection(db).insertOne(view)
     return { ok: true }
   } catch {
     return { ok: false }
@@ -350,12 +394,13 @@ export async function recordTemplateViewImpl(slug: string): Promise<{ ok: boolea
 
 export async function recordTemplateUseImpl(slug: string): Promise<{ usageCount: number } | null> {
   try {
-    const [row] = await db
-      .update(templates)
-      .set({ usageCount: sql`${templates.usageCount} + 1` })
-      .where(and(eq(templates.slug, slug), eq(templates.isActive, true)))
-      .returning({ usageCount: templates.usageCount })
-    return row ?? null
+    const db = await getDb()
+    const doc = await templatesCollection(db).findOneAndUpdate(
+      { slug, isActive: true },
+      { $inc: { usageCount: 1 }, $set: { updatedAt: new Date() } },
+      { returnDocument: 'after', projection: { usageCount: 1 } },
+    )
+    return doc ? { usageCount: doc.usageCount } : null
   } catch {
     return null
   }
@@ -369,8 +414,13 @@ export async function syncImgflipTemplatesToDb(): Promise<{
   const items = await fetchImgflipTemplates()
   if (!items.length) return { synced: 0, created: 0, updated: 0 }
 
-  const catRows = await db.select({ id: categories.id, slug: categories.slug }).from(categories)
-  const catBySlug = new Map(catRows.map((c) => [c.slug, c.id]))
+  const db = await getDb()
+  await ensureIndexes(db)
+
+  const catRows = await categoriesCollection(db)
+    .find({}, { projection: { _id: 1, slug: 1 } })
+    .toArray()
+  const catBySlug = new Map(catRows.map((c) => [c.slug, c._id]))
 
   let created = 0
   let updated = 0
@@ -378,38 +428,38 @@ export async function syncImgflipTemplatesToDb(): Promise<{
     const slug = `${slugify(item.name)}-${item.id}`.slice(0, 120)
     const categoryId = catBySlug.get(guessCategorySlug(item.name)) ?? null
     const isFeatured = FEATURED_NAMES.some((f) => item.name.toLowerCase().includes(f))
+    const sourceTemplateId = String(item.id)
 
-    const [inserted] = await db
-      .insert(templates)
-      .values({
-        name: item.name,
-        slug,
-        imageUrl: item.url,
-        width: item.width || null,
-        height: item.height || null,
-        boxCount: item.boxCount || 2,
-        source: 'imgflip',
-        sourceTemplateId: String(item.id),
-        categoryId,
-        isFeatured,
-      })
-      .onConflictDoNothing({ target: [templates.source, templates.sourceTemplateId] })
-      .returning({ id: templates.id })
-
-    if (inserted) {
-      created++
-    } else {
-      updated++
-      await db
-        .update(templates)
-        .set({
+    const res = await templatesCollection(db).updateOne(
+      { source: 'imgflip', sourceTemplateId },
+      {
+        $set: {
           name: item.name,
           imageUrl: item.url,
           width: item.width || null,
           height: item.height || null,
           boxCount: item.boxCount || 2,
-        })
-        .where(and(eq(templates.source, 'imgflip'), eq(templates.sourceTemplateId, String(item.id))))
+          updatedAt: new Date(),
+        },
+        $setOnInsert: {
+          slug,
+          source: 'imgflip',
+          sourceTemplateId,
+          categoryId,
+          isFeatured,
+          isActive: true,
+          usageCount: 0,
+          createdById: null,
+          createdAt: new Date(),
+        },
+      },
+      { upsert: true },
+    )
+
+    if (res.upsertedCount > 0) {
+      created++
+    } else {
+      updated++
     }
   }
   return { synced: items.length, created, updated }

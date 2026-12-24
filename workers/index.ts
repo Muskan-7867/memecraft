@@ -2,6 +2,7 @@ import 'dotenv/config'
 import { Queue } from 'bullmq'
 import Redis from 'ioredis'
 import { QUEUE_NAMES } from '../src/lib/queues/queue.server'
+import { closeDb } from '../src/db'
 import { startMediaWorker } from './media.worker'
 import { startIngestionWorker } from './ingestion.worker'
 import { startTrendingWorker } from './trending.worker'
@@ -44,6 +45,7 @@ async function main() {
     await trendingQueue.close()
     await ingestionQueue.close()
     await connection.quit()
+    await closeDb().catch(() => {})
     process.exit(0)
   }
 

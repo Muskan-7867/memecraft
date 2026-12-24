@@ -37,8 +37,8 @@ import {
 } from 'lucide-react'
 import { Button } from '#/components/ui/button'
 import { Input, Textarea } from '#/components/ui/input'
+import { DelayedLoader } from '#/components/ui/loader'
 import { Logo } from '#/components/layout/AppLayout'
-import { ThemeToggle } from '#/components/layout/ThemeToggle'
 import { listTemplates, recordTemplateUse } from '#/features/templates'
 import { cn } from '#/lib/utils'
 import type { TemplateOut } from '#/lib/server/templates.server'
@@ -956,7 +956,7 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
           </div>
         </div>
 
-        {/* Right: History, Theme, Download */}
+        {/* Right: History, Download */}
         <div className="flex items-center justify-end gap-1">
           <span className="hidden items-center gap-0.5 lg:flex">
             <Button variant="ghost" size="iconSm" className="h-8 w-8" aria-label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => void undo()}>
@@ -969,7 +969,6 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
           <Button variant="ghost" size="iconSm" className="hidden h-8 w-8 lg:inline-flex" aria-label="Reset editor" onClick={() => void resetEditor()}>
             <RotateCcw aria-hidden />
           </Button>
-          <ThemeToggle />
           <span className="mx-1 hidden h-5 w-px bg-zinc-200 dark:bg-zinc-800 sm:block" aria-hidden />
           <Button
             size="sm"
@@ -1060,14 +1059,17 @@ export function MemeEditor({ template, homeMode = false }: MemeEditorProps) {
 
           <div ref={sidebarScrollRef} className="min-h-0 flex-1 overflow-y-auto p-2">
             {sidebarQuery.isPending ? (
-              <div className="grid grid-cols-2 gap-2" aria-label="Loading templates">
+              <>
+                <DelayedLoader />
+                <div className="grid grid-cols-2 gap-2" aria-label="Loading templates">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="animate-pulse">
                     <div className="aspect-square rounded-lg bg-zinc-200/80 dark:bg-zinc-800/80" />
                     <div className="mt-1.5 h-3 w-2/3 rounded bg-zinc-200/80 dark:bg-zinc-800/80" />
                   </div>
                 ))}
-              </div>
+                </div>
+              </>
             ) : sidebarQuery.isError ? (
               <div className="p-3 text-center" role="alert">
                 <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-200">Templates unavailable</p>

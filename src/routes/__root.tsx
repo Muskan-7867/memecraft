@@ -82,24 +82,13 @@ function RootComponent() {
   )
 }
 
-const THEME_INIT_SCRIPT = `
-(function(){
-  try {
-    var t = localStorage.getItem('memecraft-theme');
-    var dark = t === 'dark';
-    document.documentElement.classList.toggle('dark', dark);
-  } catch (e) {}
-})();
-`
-
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className="dark">
       <head>
         <HeadContent />
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
+      <body className="bg-zinc-950 text-zinc-100 antialiased dark:bg-zinc-950 dark:text-zinc-100">
         {children}
         <Scripts />
       </body>
