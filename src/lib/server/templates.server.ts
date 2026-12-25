@@ -245,29 +245,36 @@ export async function listTemplatesImpl(
   const limit = Math.min(60, Math.max(1, input.limit ?? 24))
   const offset = Math.max(0, input.offset ?? 0)
 
-  try {
-    const db = await getDb()
-    const match: Filter<TemplateDoc> = { isActive: true }
-    if (input.categorySlug) {
-      const categoryId = await categoryIdBySlug(db, input.categorySlug)
-      if (!categoryId) return { items: [], total: 0, hasMore: false }
-      match.categoryId = categoryId
-    }
-    if (input.featuredOnly) match.isFeatured = true
-    if (input.q?.trim()) {
-      match.name = { $regex: escapeRegExp(input.q.trim()), $options: 'i' }
-    }
+  if (isDbAvailable()) {
+    try {
+      const conditions: any[] = [eq(templates.isActive, true)]
+      if (input.categorySlug) conditions.push(eq(categories.slug, input.categorySlug))
+      if (input.featuredOnly) conditions.push(eq(templates.isFeatured, true))
+      if (input.q?.trim()) conditions.push(ilike(templates.name, `%${input.q.trim()}%`))
 
-    const [rows, total] = await Promise.all([
-      queryTemplates(db, match, input.sort ?? 'popular', limit, offset),
-      templatesCollection(db).countDocuments(match),
-    ])
+      const orderBy =
+        input.sort === 'newest'
+          ? [desc(templates.createdAt), desc(templates.id)]
+          : input.sort === 'trending'
+            ? [desc(recentViewsSql), desc(templates.usageCount), desc(templates.id)]
+            : [desc(templates.usageCount), desc(templates.createdAt), desc(templates.id)]
 
-    if (total > 0 || input.q?.trim() || input.categorySlug) {
-      return { items: rows.map(toOut), total, hasMore: offset + limit < total }
+      const [rows, totalRows] = await Promise.all([
+        baseSelect().where(and(...conditions)).orderBy(...orderBy).limit(limit).offset(offset),
+        db
+          .select({ c: sql<number>`count(*)::int` })
+          .from(templates)
+          .leftJoin(categories, eq(templates.categoryId, categories.id))
+          .where(and(...conditions)),
+      ])
+
+      const total = Number(totalRows[0]?.c ?? 0)
+      if (total > 0 || input.q?.trim() || input.categorySlug) {
+        return { items: (rows as TemplateRow[]).map(toOut), total, hasMore: offset + limit < total }
+      }
+    } catch {
+      markDbUnavailable()
     }
-  } catch {
-    /* Fall back to live Imgflip API when DB is unavailable (e.g. serverless without DB) */
   }
 
   const all = await fallbackImgflipTemplates()
@@ -275,12 +282,16 @@ export async function listTemplatesImpl(
 }
 
 export async function getTemplateBySlugImpl(slug: string): Promise<TemplateOut | null> {
-  try {
-    const db = await getDb()
-    const rows = await queryTemplates(db, { slug, isActive: true }, 'popular', 1)
-    if (rows[0]) return toOut(rows[0])
-  } catch {
-    /* Fall back to Imgflip */
+  if (isDbAvailable()) {
+    try {
+      const rows = await baseSelect()
+        .where(and(eq(templates.slug, slug), eq(templates.isActive, true)))
+        .limit(1)
+      const row = rows[0] as TemplateRow | undefined
+      if (row) return toOut(row)
+    } catch {
+      markDbUnavailable()
+    }
   }
 
   const all = await fallbackImgflipTemplates()
